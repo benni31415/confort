@@ -1,23 +1,19 @@
 import torch
 import torch.nn as nn
 import torch.optim as optim
-import random
-import math
 import numpy as np
 from copy import deepcopy
 from game_state import GameState
 from illegal_action_breach_exception import IllegalActionBreachException
 from memory import ReplayMemory
-from model import DQNetwork
+from player.confort_player import ConfortPlayer
+from player.learning_confort_player import LearningConfortPlayer
 from tqdm import tqdm
 
 BATCH_SIZE = 2048
 GAMMA = 0.99
-EPS_START = 0.9
-EPS_END = 0.05
-EPS_DECAY = 1e6
-TAU = 0.0002
-LR = 5e-4
+TAU = 0.015
+LR = 2e-4
 
 model = None
 counterpart = None
@@ -29,38 +25,6 @@ device = torch.device(
     "cuda" if torch.cuda.is_available() else
     "cpu"
 )
-
-def chose_from_model_output(output, state):
-    edge_mask = 1-np.abs(state.vector.reshape(8, 8)[:, 7])
-    result = ((output + torch.abs(torch.min(output))) * edge_mask).max(-1).indices.view(1, 1)
-    #if edge_mask[result[0, 0]] == 0:
-    #    print("Illegal action chosen")
-    #    print(edge_mask)
-    #    print(output)
-    #    print(state)
-    return result
-
-def select_action(state, debug=False):
-    # https://pytorch.org/tutorials/intermediate/reinforcement_q_learning.html
-    global steps_done
-    sample = random.random()
-    eps_threshold = EPS_END + (EPS_START - EPS_END) * \
-        math.exp(-1. * steps_done / EPS_DECAY)
-    steps_done += 1
-    if sample > eps_threshold:
-        #print("Using model to sample step")
-        with torch.no_grad():
-            model.eval()
-            output = model(torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
-            if debug:
-                print("Predicted rewards:")
-                print(output)
-            return chose_from_model_output(output, state), False
-    else:
-        if debug:
-            print("Using random option")
-        output = torch.randn(8)
-        return chose_from_model_output(output, state), True
     
 def determine_batch_loss(rewards, estimated_rewards, actions):
     index = torch.arange(0, BATCH_SIZE)
@@ -73,7 +37,7 @@ def optimize_model():
     if len(memory) < BATCH_SIZE:
         return
     
-    model.train()
+    player.model.train()
 
     # Reserve 10 % of batch size for the latest entries (to counter series of invalid actions)
     recordings = memory.sample(BATCH_SIZE, BATCH_SIZE//10)
@@ -82,7 +46,7 @@ def optimize_model():
     actions = torch.tensor([recording.action for recording in recordings])
     rewards = torch.tensor([recording.reward for recording in recordings])
 
-    estimated_rewards = model(state_vectors.reshape(len(recordings), 1, 8, 8))
+    estimated_rewards = player.model(state_vectors.reshape(len(recordings), 1, 8, 8))
     loss = determine_batch_loss(rewards, estimated_rewards, actions)
     loss.backward()
     optimizer.step()
@@ -113,9 +77,9 @@ def play_game(start=True, debug=False, first_move_random=True):
     # Make first move if protagonist (red; player 1) starts
     if start:
         if first_move_random and np.abs(state.vector).sum() == 0:
-            action, random = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long), True
+            action = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long)
         else:
-            action, random = select_action(state, debug=debug)
+            action = player.select_action(state, debug=debug).action
         state_history.append(deepcopy(state))
         actions_taken.append(action)
         state = GameState(previous_state=state, index=action, red=True)
@@ -129,9 +93,8 @@ def play_game(start=True, debug=False, first_move_random=True):
             counterpart_action = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long)
         else:
             with torch.no_grad():
-                counterpart.eval()
-                model_result = counterpart(-1 * torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
-            counterpart_action = chose_from_model_output(model_result, state)
+                counterpart.model.eval()
+                counterpart_action = counterpart.select_action(state).action
         # Flip entries to take view of counterpart
         state_history.append(deepcopy(state.invert()))
         actions_taken.append(counterpart_action)
@@ -147,7 +110,7 @@ def play_game(start=True, debug=False, first_move_random=True):
             rewards = [max(1, (i-len(actions_taken)+max_positive_reward+1))*(winning_reward if (i+1) % 2 == first_player_won else losing_reward) for i in range(len(actions_taken))]
             break
 
-        action, random = select_action(state, debug=debug)
+        action = player.select_action(state, debug=debug).action
         state_history.append(deepcopy(state))
         actions_taken.append(action)
         state = GameState(previous_state=state, index=action, red=True)
@@ -176,24 +139,24 @@ def play_game(start=True, debug=False, first_move_random=True):
             memory.push(state_history[i], actions_taken[i], rewards[i])
 
 def adapt_counterpart():
-    counterpart_state_dict = counterpart.state_dict()
-    protagonist_state_dict = model.state_dict()
+    counterpart_state_dict = counterpart.model.state_dict()
+    protagonist_state_dict = player.model.state_dict()
     for key in protagonist_state_dict:
         counterpart_state_dict[key] = protagonist_state_dict[key]*TAU + counterpart_state_dict[key]*(1-TAU)
-    counterpart.load_state_dict(counterpart_state_dict)
+    counterpart.model.load_state_dict(counterpart_state_dict)
 
 def train():
-    global model
-    model = DQNetwork()
+    global player
+    player = LearningConfortPlayer()
 
     global counterpart
-    counterpart = DQNetwork()
+    counterpart = ConfortPlayer(invert=True)
 
     global memory
     memory = ReplayMemory(capacity=100_000)
 
     global optimizer
-    optimizer = optim.AdamW(model.parameters(), lr=LR, amsgrad=True)
+    optimizer = optim.AdamW(player.model.parameters(), lr=LR, amsgrad=True)
 
     for i in tqdm(range(5_000)):
         for j in range(50):
@@ -212,4 +175,4 @@ def train():
     for i in range(5):
         print("Started new demo game")
         play_game(debug=True, first_move_random=True)
-    torch.save(model.state_dict(), r"./weights/confort.pt")
+    torch.save(player.model.state_dict(), r"./weights/confort.pt")
