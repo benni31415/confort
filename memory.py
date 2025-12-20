@@ -14,7 +14,7 @@ class ReplayMemory(object):
         self.memory.append(Recording(*args))
 
     def sample(self, batch_size, last_n=0):
-        return list(self.memory)[-last_n:] + random.sample(self.memory, batch_size-last_n)
+        return (list(self.memory)[-last_n:] if last_n > 0 else []) + random.sample(self.memory, batch_size-last_n)
 
     def __len__(self):
         return len(self.memory)

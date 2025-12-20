@@ -30,6 +30,16 @@ device = torch.device(
     "cpu"
 )
 
+def chose_from_model_output(output, state):
+    edge_mask = 1-np.abs(state.vector.reshape(8, 8)[:, 7])
+    result = ((output + torch.abs(torch.min(output))) * edge_mask).max(-1).indices.view(1, 1)
+    #if edge_mask[result[0, 0]] == 0:
+    #    print("Illegal action chosen")
+    #    print(edge_mask)
+    #    print(output)
+    #    print(state)
+    return result
+
 def select_action(state, debug=False):
     # https://pytorch.org/tutorials/intermediate/reinforcement_q_learning.html
     global steps_done
@@ -40,14 +50,17 @@ def select_action(state, debug=False):
     if sample > eps_threshold:
         #print("Using model to sample step")
         with torch.no_grad():
+            model.eval()
             output = model(torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
             if debug:
                 print("Predicted rewards:")
                 print(output)
-            return output.max(-1).indices.view(1, 1)
+            return chose_from_model_output(output, state), False
     else:
-        #print("Using random option")
-        return torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long)
+        if debug:
+            print("Using random option")
+        output = torch.randn(8)
+        return chose_from_model_output(output, state), True
     
 def determine_batch_loss(rewards, estimated_rewards, actions):
     index = torch.arange(0, BATCH_SIZE)
@@ -59,6 +72,9 @@ def determine_batch_loss(rewards, estimated_rewards, actions):
 def optimize_model():
     if len(memory) < BATCH_SIZE:
         return
+    
+    model.train()
+
     # Reserve 10 % of batch size for the latest entries (to counter series of invalid actions)
     recordings = memory.sample(BATCH_SIZE, BATCH_SIZE//10)
 
@@ -72,15 +88,16 @@ def optimize_model():
     optimizer.step()
 
     illegal_actions = len([recordings[i] for i in range(BATCH_SIZE//10) if np.abs(recordings[i].reward) > 5])
-    if illegal_actions > BATCH_SIZE//20:
+    # Effectively suppressed
+    if illegal_actions < -25:
         for i in range(BATCH_SIZE//10):
             if np.abs(recordings[i].reward) > 5:
                 print(recordings[i].game_state)
                 print(recordings[i].action)
                 print(recordings[i].reward)
-        raise IllegalActionBreachException(illegal_actions, BATCH_SIZE//10, BATCH_SIZE//20)
+        raise IllegalActionBreachException(illegal_actions, BATCH_SIZE//10, 25)
 
-def play_game(start=True, debug=False):
+def play_game(start=True, debug=False, first_move_random=True):
     state = GameState()
 
     state_history = []
@@ -95,7 +112,10 @@ def play_game(start=True, debug=False):
 
     # Make first move if protagonist (red; player 1) starts
     if start:
-        action = select_action(state, debug=debug)
+        if first_move_random and np.abs(state.vector).sum() == 0:
+            action, random = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long), True
+        else:
+            action, random = select_action(state, debug=debug)
         state_history.append(deepcopy(state))
         actions_taken.append(action)
         state = GameState(previous_state=state, index=action, red=True)
@@ -105,8 +125,13 @@ def play_game(start=True, debug=False):
 
     while True:
         # Flip entries to take view of counterpart
-        model_result = counterpart(-1 * torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
-        counterpart_action = model_result.max(-1).indices.view(1, 1)
+        if first_move_random and np.abs(state.vector).sum() == 0:
+            counterpart_action = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long)
+        else:
+            with torch.no_grad():
+                counterpart.eval()
+                model_result = counterpart(-1 * torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
+            counterpart_action = chose_from_model_output(model_result, state)
         # Flip entries to take view of counterpart
         state_history.append(deepcopy(state.invert()))
         actions_taken.append(counterpart_action)
@@ -122,7 +147,7 @@ def play_game(start=True, debug=False):
             rewards = [max(1, (i-len(actions_taken)+max_positive_reward+1))*(winning_reward if (i+1) % 2 == first_player_won else losing_reward) for i in range(len(actions_taken))]
             break
 
-        action = select_action(state, debug=debug)
+        action, random = select_action(state, debug=debug)
         state_history.append(deepcopy(state))
         actions_taken.append(action)
         state = GameState(previous_state=state, index=action, red=True)
@@ -170,23 +195,21 @@ def train():
     global optimizer
     optimizer = optim.AdamW(model.parameters(), lr=LR, amsgrad=True)
 
-    for i in tqdm(range(50_000)):
-        print("Iteration " + str(i))
-        for j in range(10):
+    for i in tqdm(range(5_000)):
+        for j in range(50):
             start = np.random.binomial(size=1, n=1, p= 0.5)[0]
-            play_game(start=start, debug=False)
+            play_game(start=start, debug=False, first_move_random=True)
 
         try:
             optimize_model()
         except IllegalActionBreachException as e:
-            print(e.message)
-            global steps_done
-            steps_done_new = steps_done // 2
-            print(f"Adapting step counter to half: {steps_done} -> {steps_done_new}")
-            steps_done = steps_done_new
+            pass
 
         adapt_counterpart()
 
     print("Current state:")
-    play_game(debug=True)
+    print(f"Steps_done: {str(steps_done)}")
+    for i in range(5):
+        print("Started new demo game")
+        play_game(debug=True, first_move_random=True)
     torch.save(model.state_dict(), r"./weights/confort.pt")
