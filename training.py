@@ -6,9 +6,11 @@ from copy import deepcopy
 from game_state import GameState
 from illegal_action_breach_exception import IllegalActionBreachException
 from memory import ReplayMemory
+from player.column_player import ColumnPlayer
 from player.confort_player import ConfortPlayer
 from player.learning_confort_player import LearningConfortPlayer
 from tqdm import tqdm
+import pandas as pd
 
 BATCH_SIZE = 2048
 GAMMA = 0.99
@@ -19,7 +21,6 @@ model = None
 counterpart = None
 memory = None
 optimizer = None
-steps_done = 0
 
 device = torch.device(
     "cuda" if torch.cuda.is_available() else
@@ -39,7 +40,7 @@ def optimize_model():
     
     player.model.train()
 
-    # Reserve 10 % of batch size for the latest entries (to counter series of invalid actions)
+    # Reserve 10 % of batch size for the potentially older entries
     recordings = memory.sample(BATCH_SIZE, BATCH_SIZE//10)
 
     state_vectors = torch.tensor([recording.game_state.vector.flatten() for recording in recordings], dtype=torch.float64)
@@ -72,7 +73,7 @@ def play_game(start=True, debug=False, first_move_random=True):
     rewards = []
 
     # Last move rewards are multiplied by an ascending factor
-    max_positive_reward = 3
+    max_positive_reward = 10
 
     # Make first move if protagonist (red; player 1) starts
     if start:
@@ -93,7 +94,6 @@ def play_game(start=True, debug=False, first_move_random=True):
             counterpart_action = torch.tensor([[np.random.randint(8)]], device=device, dtype=torch.long)
         else:
             with torch.no_grad():
-                counterpart.model.eval()
                 counterpart_action = counterpart.select_action(state).action
         # Flip entries to take view of counterpart
         state_history.append(deepcopy(state.invert()))
@@ -104,7 +104,8 @@ def play_game(start=True, debug=False, first_move_random=True):
 
         winner = state.determine_winner()
         if winner is not None:
-            print("Winner: " + str(winner))
+            if debug:
+                print("Winner: " + str(winner))
             first_player_won = int(start) if winner == 1 else int(not start)
             # Last few plays are reflected stronger
             rewards = [max(1, (i-len(actions_taken)+max_positive_reward+1))*(winning_reward if (i+1) % 2 == first_player_won else losing_reward) for i in range(len(actions_taken))]
@@ -119,16 +120,17 @@ def play_game(start=True, debug=False, first_move_random=True):
 
         winner = state.determine_winner()
         if winner is not None:
-            print("Winner: " + str(winner))
+            if debug:
+                print("Winner: " + str(winner))
             first_player_won = int(start) if winner == 1 else int(not start)
             # Last few plays are reflected stronger
             rewards = [max(1, (i-len(actions_taken)+max_positive_reward+1))*(winning_reward if (i+1) % 2 == first_player_won else losing_reward) for i in range(len(actions_taken))]
             break
 
     # Add experience to memory
-    # If last reward was negative, so a player kicked itself out, penalize with -1e5 and ignore path to this ending
+    # If last reward was negative, so a player kicked itself out, penalize with -1e2 and ignore path to this ending
     if rewards[-1] == -1 * max_positive_reward:
-        memory.push(state_history[-1], actions_taken[-1], -1e5)
+        memory.push(state_history[-1], actions_taken[-1], -1e2)
     else:
         for i in range(len(actions_taken)):
             if debug:
@@ -137,6 +139,8 @@ def play_game(start=True, debug=False, first_move_random=True):
                 print(actions_taken[i])
                 print(rewards[i])
             memory.push(state_history[i], actions_taken[i], rewards[i])
+
+        return winner
 
 def adapt_counterpart():
     counterpart_state_dict = counterpart.model.state_dict()
@@ -150,28 +154,44 @@ def train():
     player = LearningConfortPlayer()
 
     global counterpart
-    counterpart = ConfortPlayer(invert=True)
+    counterpart = ColumnPlayer(invert=True)
 
     global memory
-    memory = ReplayMemory(capacity=100_000)
+    memory = ReplayMemory(capacity=1_000_000)
 
     global optimizer
     optimizer = optim.AdamW(player.model.parameters(), lr=LR, amsgrad=True)
 
-    for i in tqdm(range(5_000)):
+    games_won = []
+    steps_total = []
+    steps_diff = []
+
+    for i in tqdm(range(10_000)):
+        won = 0
         for j in range(50):
             start = np.random.binomial(size=1, n=1, p= 0.5)[0]
-            play_game(start=start, debug=False, first_move_random=True)
-
+            winner = play_game(start=start, debug=False, first_move_random=True)
+            if winner == 1:
+                won += 1
+        steps = player.steps_done
+        games_won.append(won)
+        if i == 0:
+            new_steps = steps
+        else:
+            new_steps = steps - steps_total[-1]
+        steps_total.append(steps)
+        steps_diff.append(new_steps)
+        print("Games won " + str(won) + " / 50. Steps: "+ str(steps))
         try:
             optimize_model()
         except IllegalActionBreachException as e:
             pass
 
-        adapt_counterpart()
+
+    stats = pd.DataFrame({"games_won": games_won, "total_steps": steps_total, "new_steps": steps_diff})
+    stats.to_csv(r"./stats/training_stats.csv", sep=";")
 
     print("Current state:")
-    print(f"Steps_done: {str(steps_done)}")
     for i in range(5):
         print("Started new demo game")
         play_game(debug=True, first_move_random=True)
