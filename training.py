@@ -4,7 +4,6 @@ import torch.optim as optim
 import numpy as np
 from copy import deepcopy
 from game_state import GameState
-from illegal_action_breach_exception import IllegalActionBreachException
 from memory import ReplayMemory
 from player.column_player import ColumnPlayer
 from player.confort_player import ConfortPlayer
@@ -56,16 +55,6 @@ def optimize_model():
     optimizer.zero_grad()
     loss.backward()
     optimizer.step()
-
-    illegal_actions = len([recordings[i] for i in range(BATCH_SIZE//10) if np.abs(recordings[i].reward) > 5])
-    # Effectively suppressed
-    if illegal_actions < -25:
-        for i in range(BATCH_SIZE//10):
-            if np.abs(recordings[i].reward) > 5:
-                print(recordings[i].game_state)
-                print(recordings[i].action)
-                print(recordings[i].reward)
-        raise IllegalActionBreachException(illegal_actions, BATCH_SIZE//10, 25)
 
 def play_game(start=True, debug=False, first_move_random=True):
     state = GameState()
@@ -181,10 +170,7 @@ def train():
                 won += 1
 
             # Learning step after every game
-            try:
-                optimize_model()
-            except IllegalActionBreachException as e:
-                pass
+            optimize_model()
 
         steps = player.steps_done
         games_won.append(won)

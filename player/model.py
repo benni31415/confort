@@ -18,14 +18,14 @@ class DQNetwork(nn.Module):
 
     def __init__(self, n_actions=8, dropout_conv=0.15, dropout_linear=0.2):
         super(DQNetwork, self).__init__()
-        self.conv = nn.Conv2d(in_channels=1, out_channels=5, kernel_size=4)
-        # Convolution output: (8-4)x(8-4)x5
-        self.bn_conv = nn.BatchNorm2d(5)
+        self.conv = nn.Conv2d(in_channels=1, out_channels=32, kernel_size=4)
+        # Convolution output: (8-3)x(8-3)x32
+        self.bn_conv = nn.BatchNorm2d(32)
         self.dropout_conv = nn.Dropout(dropout_conv)
 
-        self.linear1 = DQLinearBlock(125, 96, dropout_rate=dropout_linear)
-        self.linear2 = DQLinearBlock(96, 80, dropout_rate=dropout_linear)
-        self.linear_final = nn.Linear(80, n_actions, bias=False)
+        self.linear1 = DQLinearBlock(800, 256, dropout_rate=dropout_linear)
+        self.linear2 = DQLinearBlock(256, 128, dropout_rate=dropout_linear)
+        self.linear_final = nn.Linear(128, n_actions, bias=False)
         self.double()
 
     def forward(self, x):
