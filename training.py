@@ -9,6 +9,7 @@ from memory import ReplayMemory
 from player.column_player import ColumnPlayer
 from player.confort_player import ConfortPlayer
 from player.learning_confort_player import LearningConfortPlayer
+from evaluation.column_player_prediction import eval_points
 from tqdm import tqdm
 import pandas as pd
 
@@ -26,6 +27,7 @@ device = torch.device(
     "cuda" if torch.cuda.is_available() else
     "cpu"
 )
+print(f"Using Device: {device}")
     
 def determine_batch_loss(rewards, estimated_rewards, actions):
     index = torch.arange(0, BATCH_SIZE)
@@ -37,18 +39,21 @@ def determine_batch_loss(rewards, estimated_rewards, actions):
 def optimize_model():
     if len(memory) < BATCH_SIZE:
         return
-    
+
     player.model.train()
 
-    # Reserve 10 % of batch size for the potentially older entries
-    recordings = memory.sample(BATCH_SIZE, BATCH_SIZE//10)
+    # Reserve 25 % of batch size for the potentially older entries
+    recordings = memory.sample(BATCH_SIZE, BATCH_SIZE//4)
 
-    state_vectors = torch.tensor([recording.game_state.vector.flatten() for recording in recordings], dtype=torch.float64)
+    state_array = np.array([recording.game_state.vector.flatten() for recording in recordings])
+    state_vectors = torch.tensor(state_array, dtype=torch.float64)
     actions = torch.tensor([recording.action for recording in recordings])
     rewards = torch.tensor([recording.reward for recording in recordings])
 
     estimated_rewards = player.model(state_vectors.reshape(len(recordings), 1, 8, 8))
     loss = determine_batch_loss(rewards, estimated_rewards, actions)
+    
+    optimizer.zero_grad()
     loss.backward()
     optimizer.step()
 
@@ -73,7 +78,7 @@ def play_game(start=True, debug=False, first_move_random=True):
     rewards = []
 
     # Last move rewards are multiplied by an ascending factor
-    max_positive_reward = 10
+    max_positive_reward = 5
 
     # Make first move if protagonist (red; player 1) starts
     if start:
@@ -166,13 +171,21 @@ def train():
     steps_total = []
     steps_diff = []
 
-    for i in tqdm(range(10_000)):
+    # Phase 1: Play against simple counterpart
+    for i in tqdm(range(200)):
         won = 0
-        for j in range(50):
+        for _j in range(100):
             start = np.random.binomial(size=1, n=1, p= 0.5)[0]
             winner = play_game(start=start, debug=False, first_move_random=True)
             if winner == 1:
                 won += 1
+
+            # Learning step after every game
+            try:
+                optimize_model()
+            except IllegalActionBreachException as e:
+                pass
+
         steps = player.steps_done
         games_won.append(won)
         if i == 0:
@@ -181,11 +194,22 @@ def train():
             new_steps = steps - steps_total[-1]
         steps_total.append(steps)
         steps_diff.append(new_steps)
-        print("Games won " + str(won) + " / 50. Steps: "+ str(steps))
-        try:
-            optimize_model()
-        except IllegalActionBreachException as e:
-            pass
+        print("Games won " + str(won) + " / 100. Steps: "+ str(steps))
+
+        # Evaluation over known scenarios
+        scenario_loss = 0
+        sub_scenario_losses = []
+        player.model.eval()
+        with torch.no_grad():
+            for scenario in eval_points:
+                sub_scenario_loss = 0
+                for sub_scenario in scenario:
+                    preds = player.model(torch.tensor(sub_scenario.game_state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
+                    loss = sub_scenario.score(preds.numpy(), tolerance=1, print_vectors=i%50==0)
+                    sub_scenario_loss += loss
+                    scenario_loss += loss
+                sub_scenario_losses.append(float(sub_scenario_loss))
+        print(f"Scenario evaluation error: {scenario_loss} ({sub_scenario_losses})")
 
 
     stats = pd.DataFrame({"games_won": games_won, "total_steps": steps_total, "new_steps": steps_diff})

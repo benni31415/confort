@@ -2,7 +2,7 @@ from torch import nn
 
 class DQLinearBlock(nn.Module):
 
-    def __init__(self, in_dim, out_dim, dropout_rate=0.5):
+    def __init__(self, in_dim, out_dim, dropout_rate=0.2):
         super(DQLinearBlock, self).__init__()
         self.linear = nn.Linear(in_dim, out_dim, bias=False)
         self.batch_norm = nn.BatchNorm1d(out_dim)
@@ -16,10 +16,10 @@ class DQLinearBlock(nn.Module):
 
 class DQNetwork(nn.Module):
 
-    def __init__(self, n_actions=8, dropout_conv=0.2, dropout_linear=0.5):
+    def __init__(self, n_actions=8, dropout_conv=0.15, dropout_linear=0.2):
         super(DQNetwork, self).__init__()
         self.conv = nn.Conv2d(in_channels=1, out_channels=5, kernel_size=4)
-        # Convolution output: (8-3)x(8-3)x5
+        # Convolution output: (8-4)x(8-4)x5
         self.bn_conv = nn.BatchNorm2d(5)
         self.dropout_conv = nn.Dropout(dropout_conv)
 
