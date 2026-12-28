@@ -1,3 +1,4 @@
+from random import shuffle
 import numpy as np
 from game_state import GameState
 from player.player_base import Decision, Player
@@ -5,11 +6,12 @@ from player.player_base import Decision, Player
 
 class ColumnPlayer(Player):
 
-    def __init__(self, columns = [0, 1, 2, 3, 4, 5, 6, 7], invert=False, random=False):
-        self.columns = columns
+    def __init__(self, columns=None, invert=False, random=False):
+        # Copy so shuffling never changes a list shared with other instances
+        self.columns = list(range(8)) if columns is None else list(columns)
         self.invert = invert
         if random:
-            random.shuffle(self.columns)
+            shuffle(self.columns)
 
     # Pick first column that still allows a four-streek
     def select_action(self, state: GameState, debug=False) -> Decision:

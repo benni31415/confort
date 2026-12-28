@@ -9,6 +9,7 @@ from player.column_player import ColumnPlayer
 from player.confort_player import ConfortPlayer
 from player.learning_confort_player import LearningConfortPlayer
 from evaluation.column_player_prediction import eval_points
+from training_config import training_configurations
 from tqdm import tqdm
 import pandas as pd
 
@@ -16,6 +17,7 @@ BATCH_SIZE = 2048
 GAMMA = 0.99
 TAU = 0.015
 LR = 2e-4
+EPOCHS_PER_PHASE = 200
 
 model = None
 counterpart = None
@@ -148,7 +150,6 @@ def train():
     player = LearningConfortPlayer()
 
     global counterpart
-    counterpart = ColumnPlayer(invert=True)
 
     global memory
     memory = ReplayMemory(capacity=1_000_000)
@@ -160,42 +161,47 @@ def train():
     steps_total = []
     steps_diff = []
 
-    # Phase 1: Play against simple counterpart
-    for i in tqdm(range(200)):
-        won = 0
-        for _j in range(100):
-            start = np.random.binomial(size=1, n=1, p= 0.5)[0]
-            winner = play_game(start=start, debug=False, first_move_random=True)
-            if winner == 1:
-                won += 1
+    for phase, config in enumerate(training_configurations):
+        print(f"Increasing training level to {phase+1}...")
+        for i in tqdm(range(EPOCHS_PER_PHASE)):
+            won = 0
+            for _j in range(100):
+                # Sample new opponent
+                counterpart = config.sample_opponent(invert=True)
 
-            # Learning step after every game
-            optimize_model()
+                start = np.random.binomial(size=1, n=1, p= 0.5)[0]
+                winner = play_game(start=start, debug=False, first_move_random=True)
+                if winner == 1:
+                    won += 1
 
-        steps = player.steps_done
-        games_won.append(won)
-        if i == 0:
-            new_steps = steps
-        else:
-            new_steps = steps - steps_total[-1]
-        steps_total.append(steps)
-        steps_diff.append(new_steps)
-        print("Games won " + str(won) + " / 100. Steps: "+ str(steps))
+                # Learning step after every game
+                optimize_model()
 
-        # Evaluation over known scenarios
-        scenario_loss = 0
-        sub_scenario_losses = []
-        player.model.eval()
-        with torch.no_grad():
-            for scenario in eval_points:
-                sub_scenario_loss = 0
-                for sub_scenario in scenario:
-                    preds = player.model(torch.tensor(sub_scenario.game_state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
-                    loss = sub_scenario.score(preds.numpy(), tolerance=1, print_vectors=i%50==0)
-                    sub_scenario_loss += loss
-                    scenario_loss += loss
-                sub_scenario_losses.append(float(sub_scenario_loss))
-        print(f"Scenario evaluation error: {scenario_loss} ({sub_scenario_losses})")
+            steps = player.steps_done
+            games_won.append(won)
+            if i == 0:
+                new_steps = steps
+            else:
+                new_steps = steps - steps_total[-1]
+            steps_total.append(steps)
+            steps_diff.append(new_steps)
+            print("Games won " + str(won) + " / 100. Steps: "+ str(steps))
+
+            # Evaluation over known scenarios (only for column player)
+            if phase == 0:
+                scenario_loss = 0
+                sub_scenario_losses = []
+                player.model.eval()
+                with torch.no_grad():
+                    for scenario in eval_points:
+                        sub_scenario_loss = 0
+                        for sub_scenario in scenario:
+                            preds = player.model(torch.tensor(sub_scenario.game_state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
+                            loss = sub_scenario.score(preds.numpy(), tolerance=1, print_vectors=i%50==0)
+                            sub_scenario_loss += loss
+                            scenario_loss += loss
+                        sub_scenario_losses.append(float(sub_scenario_loss))
+                print(f"Scenario evaluation error: {scenario_loss} ({sub_scenario_losses})")
 
 
     stats = pd.DataFrame({"games_won": games_won, "total_steps": steps_total, "new_steps": steps_diff})
@@ -203,6 +209,7 @@ def train():
 
     print("Current state:")
     for i in range(5):
+        counterpart = training_configurations[-1].sample_opponent(invert=True, debug=True)
         print("Started new demo game")
         play_game(debug=True, first_move_random=True)
     torch.save(player.model.state_dict(), r"./weights/confort.pt")
