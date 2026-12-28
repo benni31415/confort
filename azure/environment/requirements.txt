@@ -1,0 +1,8 @@
+# Installed in the training container. torch is installed in the Dockerfile.
+numpy==2.4.6
+scipy==1.18.0
+pandas<3
+tqdm
+# Azure ML does not support model registration with newer MLflow versions
+mlflow==2.16.2
+azureml-mlflow

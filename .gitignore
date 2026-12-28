@@ -2,3 +2,6 @@
 /stats/**
 /.venv/**
 **/__pycache__/**
+/config.json
+
+/downloaded/

@@ -1,0 +1,3 @@
+# Needed on the machine that submits the pipeline
+azure-ai-ml
+azure-identity

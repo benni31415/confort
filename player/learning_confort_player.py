@@ -25,7 +25,7 @@ class LearningConfortPlayer(ConfortPlayer):
             #print("Using model to sample step")
             with torch.no_grad():
                 self.model.eval()
-                output = self.model(torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float64))
+                output = self.model(torch.tensor(state.vector.reshape(1, 1, 8, 8), dtype=torch.float32))
                 if debug:
                     print("Predicted rewards:")
                     print(output)

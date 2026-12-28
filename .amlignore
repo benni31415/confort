@@ -1,0 +1,8 @@
+# Files not uploaded with the Azure ML jobs
+.git/
+.venv/
+__pycache__/
+stats/
+weights/
+config.json
+downloaded/

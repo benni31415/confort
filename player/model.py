@@ -26,7 +26,6 @@ class DQNetwork(nn.Module):
         self.linear1 = DQLinearBlock(800, 256, dropout_rate=dropout_linear)
         self.linear2 = DQLinearBlock(256, 128, dropout_rate=dropout_linear)
         self.linear_final = nn.Linear(128, n_actions, bias=False)
-        self.double()
 
     def forward(self, x):
         x = self.conv(x)

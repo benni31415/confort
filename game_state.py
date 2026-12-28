@@ -9,7 +9,7 @@ class GameState:
         if previous_state is None:
             self.vector = np.zeros((8, 8))
         else:
-            vec = previous_state.vector
+            vec = previous_state.vector.copy()
             col = vec[index]
             coin = 1 if red == True else -1
 
