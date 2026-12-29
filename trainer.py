@@ -232,7 +232,7 @@ def train_bootstrapping(trainer, epochs_per_phase=EPOCHS_PER_PHASE, games_per_ep
 
 
 def train_against_self(trainer, save_model, max_epochs=5000, max_drop=MAX_DROP, patience=PATIENCE,
-                       eval_openings=100, games_per_epoch=GAMES_PER_EPOCH, config_share=0.2,
+                       eval_openings=100, games_per_epoch=GAMES_PER_EPOCH, config_share=0.1,
                        counterpart_epsilon=0.05, tau=TAU, log=lambda metrics, step: None):
     """Trains against a slowly following copy of the model.
 
