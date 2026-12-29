@@ -22,6 +22,10 @@ TAU = 0.015
 LR = 2e-4
 EPOCHS_PER_PHASE = 200
 GAMES_PER_EPOCH = 100
+# Stop criterion of the training against itself: allowed drop in games won per 100, and the number
+# of evaluations (one per epoch) over which it is averaged
+MAX_DROP = 15.0
+PATIENCE = 10
 
 
 class NoisyPlayer(Player):
@@ -37,8 +41,10 @@ class NoisyPlayer(Player):
         return self.player.select_action(state, debug)
 
 
-def play_game(player, opponent, start=True, memory=None, debug=False):
-    """Plays one game. The player is red (1). Returns 1 or -1 for the winner and 0 for a draw."""
+def play_game(player, opponent, start=True, memory=None, debug=False, opening=()):
+    """Plays one game. The player is red (1). Returns 1 or -1 for the winner and 0 for a draw.
+
+    opening is a list of columns to play first. Without it, only the first move is random."""
     state = GameState()
     state_history = []
     actions_taken = []
@@ -47,8 +53,10 @@ def play_game(player, opponent, start=True, memory=None, debug=False):
     red_to_move = bool(start)
 
     while True:
+        if len(actions_taken) < len(opening):
+            action = opening[len(actions_taken)]
         # The opening move is random
-        if not actions_taken:
+        elif not actions_taken:
             action = np.random.randint(8)
         else:
             actor = player if red_to_move else opponent
@@ -91,14 +99,22 @@ def play_game(player, opponent, start=True, memory=None, debug=False):
     return winner
 
 
-def win_rate(model, games, config=training_configurations[-1]):
-    """Games won per 100 for the greedy model. Nothing is learned from these games."""
+def evaluation_openings(count, moves=4, seed=0):
+    """Fixed random openings. Four moves cannot decide a game."""
+    return np.random.default_rng(seed).integers(8, size=(count, moves)).tolist()
+
+
+def win_rate(model, reference, openings):
+    """Games won per 100 by the greedy model against the reference player.
+
+    Each opening is played twice, once with either side to start. As both players are
+    deterministic, the result only changes if the model does.
+    """
     player = ConfortPlayer()
     player.adapt_model(model)
-    won = sum(
-        play_game(player, config.sample_opponent(invert=True), start=np.random.randint(2)) == 1
-        for _ in range(games))
-    return 100 * won / games
+    results = [play_game(player, reference, start=start, opening=opening)
+               for opening in openings for start in (True, False)]
+    return 100 * results.count(1) / len(results)
 
 
 def soft_update(target, source, tau=TAU):
@@ -112,7 +128,7 @@ def soft_update(target, source, tau=TAU):
 
 
 def should_stop(rate, recent, baseline, max_drop):
-    """Stop on a sustained drop of the last three evaluations, or on a single drop twice as large."""
+    """Stop on a sustained drop over the recent evaluations, or on a single drop twice as large."""
     sustained = len(recent) == recent.maxlen and mean(recent) < baseline - max_drop
     return sustained or rate < baseline - 2 * max_drop
 
@@ -215,22 +231,26 @@ def train_bootstrapping(trainer, epochs_per_phase=EPOCHS_PER_PHASE, games_per_ep
             step += 1
 
 
-def train_against_self(trainer, save_best, max_epochs=2000, max_drop=10.0, eval_every=10, eval_games=500,
-                   baseline_games=1000, games_per_epoch=GAMES_PER_EPOCH, config_share=0.2,
-                   counterpart_epsilon=0.05, tau=TAU, log=lambda metrics, step: None):
+def train_against_self(trainer, save_model, max_epochs=5000, max_drop=MAX_DROP, patience=PATIENCE,
+                       eval_openings=100, games_per_epoch=GAMES_PER_EPOCH, config_share=0.2,
+                       counterpart_epsilon=0.05, tau=TAU, log=lambda metrics, step: None):
     """Trains against a slowly following copy of the model.
 
-    The greedy win rate against the last training configuration is compared with its value at the
-    start. save_best(model) is called for the initial model and for every improvement.
+    After each epoch the model plays a frozen copy of the model it started with. save_model(model)
+    is called whenever it wins at least as often as the last saved model did. The first one to
+    beat is the starting model itself.
     """
     counterpart = ConfortPlayer(invert=True)
     counterpart.model.load_state_dict(trainer.model.state_dict())
     opponent = NoisyPlayer(counterpart, counterpart_epsilon)
+    reference = ConfortPlayer(invert=True)
+    reference.model.load_state_dict(trainer.model.state_dict())
+    openings = evaluation_openings(eval_openings)
 
-    baseline = best = win_rate(trainer.model, baseline_games)
-    save_best(trainer.model)
+    baseline = best = win_rate(trainer.model, reference, openings)
     log({"baseline": baseline, "win_rate_eval": baseline}, 0)
-    recent = deque(maxlen=3)
+    recent = deque(maxlen=patience)
+    saved_epoch = None
     epochs = 0
 
     for epoch in range(1, max_epochs + 1):
@@ -243,21 +263,18 @@ def train_against_self(trainer, save_best, max_epochs=2000, max_drop=10.0, eval_
                 soft_update(counterpart.model, trainer.model, tau)
             won += winner == 1
         epochs = epoch
-        metrics = {"games_won": 100 * won / games_per_epoch}
 
-        stop = False
-        if epoch % eval_every == 0 or epoch == max_epochs:
-            rate = win_rate(trainer.model, eval_games)
-            recent.append(rate)
-            metrics["win_rate_eval"] = rate
-            if rate > best:
-                best = rate
-                save_best(trainer.model)
-            stop = should_stop(rate, recent, baseline, max_drop)
+        rate = win_rate(trainer.model, reference, openings)
+        recent.append(rate)
+        if rate >= best:
+            best = rate
+            saved_epoch = epoch
+            save_model(trainer.model)
+        log({"games_won": 100 * won / games_per_epoch, "win_rate_eval": rate, "win_rate_saved": best}, epoch)
 
-        log(metrics, epoch)
-        if stop:
-            print(f"Stopping in epoch {epoch}: win rate {recent[-1]} dropped from baseline {baseline}")
+        if should_stop(rate, recent, baseline, max_drop):
+            print(f"Stopping in epoch {epoch}: win rate {rate} dropped from baseline {baseline}")
             break
 
-    return {"baseline": baseline, "best": best, "epochs": epochs, "stopped_early": epochs < max_epochs}
+    return {"baseline": baseline, "best": best, "saved_epoch": saved_epoch, "epochs": epochs,
+            "stopped_early": epochs < max_epochs}
