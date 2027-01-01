@@ -11,8 +11,12 @@ from player.model import DQNetwork
 MODEL_NAME = "confort"
 
 
-def register_model(state_dict, tags):
-    """Registers the weights as a new version. tags must contain "stage"."""
+def register_model(state_dict, tags, artifact_path="model"):
+    """Registers the weights as a new version. tags must contain "stage".
+
+    Each version registered in the same run needs its own artifact_path, or it replaces the files
+    of the earlier one.
+    """
     model = DQNetwork()
     model.load_state_dict(state_dict)
     model.eval()
@@ -20,7 +24,7 @@ def register_model(state_dict, tags):
         inputs=Schema([TensorSpec(np.dtype(np.float32), (-1, 1, 8, 8))]),
         outputs=Schema([TensorSpec(np.dtype(np.float32), (-1, 8))]))
     info = mlflow.pytorch.log_model(
-        model, "model",
+        model, artifact_path,
         registered_model_name=MODEL_NAME,
         signature=signature,
         code_paths=[str(Path(__file__).resolve().parents[2] / "player")],

@@ -65,7 +65,7 @@ The script prints a link to the job in ML Studio. If the compute cluster `gpu-cl
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--max-epochs` | 5000 | Limit for training against self |
+| `--max-epochs` | 20000 | Limit for training against self |
 | `--max-drop` | 15 | Allowed drop in games won per 100 before stopping |
 | `--from-version N` | – | Skip bootstrapping and continue from version `N` of `confort` |
 | `--compute` | `gpu-cluster` | Compute cluster name |
@@ -77,7 +77,7 @@ For a cheap first test, limit training against self with `--max-epochs 20`. Boot
 ### Pipeline steps
 
 1. **bootstrapping:** the same 5 × 200 epochs as local training.
-2. **against_self:** plays against a slowly updated copy of itself, with 20% of games against the strongest scripted mix. After every epoch it is evaluated against a frozen copy of the model it started with: 200 games from fixed openings, without learning. It stops if the last 10 results average more than `max-drop` below the value at the start, or if one result is twice that far below.
+2. **against_self:** plays against a slowly updated copy of itself, with 20% of games against the strongest scripted mix. After every epoch it is evaluated against a frozen reference, at first the model it started with: 200 games from fixed openings, without learning. When it wins at least 80 per 100, it is registered and becomes the new reference. It stops if the last 10 results against the current reference average more than `max-drop` below the reference's result against itself, or if one result is twice that far below.
 
 ### Registered models
 
@@ -85,12 +85,13 @@ Both steps register versions of the MLflow model `confort`, told apart by the ta
 
 | `stage` | Registered | Content |
 |---|---|---|
-| `bootstrap` | when bootstrapping finishes | the model after all 1000 epochs |
-| `reinforced` | when against_self ends | the last model that won at least as many evaluation games as the one saved before it |
+| `bootstrap` | when bootstrapping finishes | the model after all 1000 epochs. Never replaced |
+| `reinforced` | whenever the model wins at least 80 per 100 against the reference | that model, the new reference |
+| `reinforced` | when against_self ends, after all epochs or by stopping early | the model with the best result against the current reference, if at least as good as the reference. Ties go to the later one |
 
-No `reinforced` version is registered if no epoch did as well as the starting model, or if the step is cancelled or fails. The job output `reinforced` still holds the last saved weights (`model.pt`) in that case.
+The newest `reinforced` version is the current best. Its tags `epoch`, `win_rate` and `reference` (number of earlier reference changes) say how it was reached. If the step is cancelled or fails, the versions registered so far remain and the job output `reinforced` holds the last kept weights (`model.pt`).
 
-With `--from-version`, the chosen version is the starting model and no `bootstrap` version is added. If Azure ML reuses an unchanged bootstrapping step from an earlier run, no new `bootstrap` version is added either.
+With `--from-version`, the chosen version is the first reference and no `bootstrap` version is added. If Azure ML reuses an unchanged bootstrapping step from an earlier run, no new `bootstrap` version is added either.
 
 ### Follow progress
 
@@ -99,7 +100,7 @@ In [ML Studio](https://ml.azure.com): **Jobs** → `confort` → pipeline job �
 | Step | Metrics |
 |---|---|
 | bootstrapping | `phase`, `games_won`, `total_steps`, `scenario_error` (phase 1) |
-| against_self | `games_won`, `win_rate_eval`, `win_rate_saved`, `baseline` |
+| against_self | `games_won`, `win_rate_eval`, `win_rate_saved`, `baseline`, `promotions` |
 
 ### Play against a registered model
 

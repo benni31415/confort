@@ -1,6 +1,7 @@
 """Training logic shared by the local script (training.py) and the Azure ML components."""
 import random
 from collections import deque
+from copy import deepcopy
 from statistics import mean
 
 import numpy as np
@@ -26,6 +27,8 @@ GAMES_PER_EPOCH = 100
 # of evaluations (one per epoch) over which it is averaged
 MAX_DROP = 15.0
 PATIENCE = 10
+# Games won per 100 against the reference at which the model is registered and becomes the reference
+PROMOTE_AT = 80.0
 
 
 class NoisyPlayer(Player):
@@ -231,14 +234,19 @@ def train_bootstrapping(trainer, epochs_per_phase=EPOCHS_PER_PHASE, games_per_ep
             step += 1
 
 
-def train_against_self(trainer, save_model, max_epochs=5000, max_drop=MAX_DROP, patience=PATIENCE,
-                       eval_openings=100, games_per_epoch=GAMES_PER_EPOCH, config_share=0.1,
-                       counterpart_epsilon=0.05, tau=TAU, log=lambda metrics, step: None):
+def train_against_self(trainer, save_model, register, max_epochs=20000, max_drop=MAX_DROP, patience=PATIENCE,
+                       promote_at=PROMOTE_AT, eval_openings=100, games_per_epoch=GAMES_PER_EPOCH,
+                       config_share=0.2, counterpart_epsilon=0.05, tau=TAU, log=lambda metrics, step: None):
     """Trains against a slowly following copy of the model.
 
-    After each epoch the model plays a frozen copy of the model it started with. save_model(model)
-    is called whenever it wins at least as often as the last saved model did. The first one to
-    beat is the starting model itself.
+    After each epoch the model plays a frozen reference, at first a copy of the model it started
+    with. Winning at least promote_at per 100 registers the model and makes it the new reference.
+    Otherwise it is saved if it wins at least as often as the best one since the reference changed,
+    where the reference itself is the first one to beat. The last one saved is registered when
+    training ends, whether after max_epochs or by stopping early.
+
+    save_model(model) is called for every saved or promoted model, register(state_dict, tags) for
+    every model to register.
     """
     counterpart = ConfortPlayer(invert=True)
     counterpart.model.load_state_dict(trainer.model.state_dict())
@@ -247,10 +255,13 @@ def train_against_self(trainer, save_model, max_epochs=5000, max_drop=MAX_DROP, 
     reference.model.load_state_dict(trainer.model.state_dict())
     openings = evaluation_openings(eval_openings)
 
+    # The win rate of the reference against itself
     baseline = best = win_rate(trainer.model, reference, openings)
-    log({"baseline": baseline, "win_rate_eval": baseline}, 0)
+    log({"baseline": baseline, "win_rate_eval": baseline, "promotions": 0}, 0)
     recent = deque(maxlen=patience)
-    saved_epoch = None
+    # Weights and tags of the best model since the reference changed, to be registered at the end
+    saved = None
+    promotions = 0
     epochs = 0
 
     for epoch in range(1, max_epochs + 1):
@@ -265,16 +276,32 @@ def train_against_self(trainer, save_model, max_epochs=5000, max_drop=MAX_DROP, 
         epochs = epoch
 
         rate = win_rate(trainer.model, reference, openings)
-        recent.append(rate)
-        if rate >= best:
-            best = rate
-            saved_epoch = epoch
+        tags = {"epoch": epoch, "win_rate": rate, "reference": promotions}
+        stop = False
+        if rate >= promote_at:
+            promotions += 1
             save_model(trainer.model)
-        log({"games_won": 100 * won / games_per_epoch, "win_rate_eval": rate, "win_rate_saved": best}, epoch)
+            register(trainer.model.state_dict(), tags)
+            reference.model.load_state_dict(trainer.model.state_dict())
+            # Earlier results were against the old reference and cannot be compared anymore
+            baseline = best = win_rate(trainer.model, reference, openings)
+            recent.clear()
+            saved = None
+        else:
+            recent.append(rate)
+            if rate >= best:
+                best = rate
+                saved = (deepcopy(trainer.model.state_dict()), tags)
+                save_model(trainer.model)
+            stop = should_stop(rate, recent, baseline, max_drop)
+        log({"games_won": 100 * won / games_per_epoch, "win_rate_eval": rate, "win_rate_saved": best,
+             "baseline": baseline, "promotions": promotions}, epoch)
 
-        if should_stop(rate, recent, baseline, max_drop):
+        if stop:
             print(f"Stopping in epoch {epoch}: win rate {rate} dropped from baseline {baseline}")
             break
 
-    return {"baseline": baseline, "best": best, "saved_epoch": saved_epoch, "epochs": epochs,
-            "stopped_early": epochs < max_epochs}
+    if saved is not None:
+        register(*saved)
+
+    return {"promotions": promotions, "epochs": epochs, "stopped_early": epochs < max_epochs}

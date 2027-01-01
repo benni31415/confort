@@ -30,7 +30,7 @@ def component(name, script, arguments, **kwargs):
         **kwargs)
 
 
-def build_pipeline(compute, max_epochs=5000, max_drop=15.0, from_version=None, git_commit="unknown"):
+def build_pipeline(compute, max_epochs=20000, max_drop=15.0, from_version=None, git_commit="unknown"):
     bootstrapping = component(
         "bootstrapping", "train_bootstrapping.py",
         "--checkpoint ${{outputs.checkpoint}} --git-commit ${{inputs.git_commit}}",
@@ -89,7 +89,7 @@ def main():
     parser.add_argument("--workspace")
     parser.add_argument("--compute", default="gpu-cluster")
     parser.add_argument("--vm-size", default="Standard_NC4as_T4_v3", help="used if the cluster is created")
-    parser.add_argument("--max-epochs", type=int, default=5000, help="limit for training against self")
+    parser.add_argument("--max-epochs", type=int, default=20000, help="limit for training against self")
     parser.add_argument("--max-drop", type=float, default=15.0, help="games won per 100")
     parser.add_argument("--from-version", type=int, help="model version to continue from")
     args = parser.parse_args()
