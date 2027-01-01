@@ -1,4 +1,4 @@
-from training import train
+from training.train import train
 
 def main():
     train()

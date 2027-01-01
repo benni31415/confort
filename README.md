@@ -31,7 +31,7 @@ Enter a column from 0 to 7 on your turn, or `q` to quit. You are `X`, the model 
 python main.py
 ```
 
-This runs bootstrapping only: five phases of 200 epochs with 100 games each, against increasingly strong scripted opponents (see `training_config.py`). Training steps use the GPU if there is one; games are played on the CPU.
+This runs bootstrapping only: five phases of 200 epochs with 100 games each, against increasingly strong scripted opponents (see `training/training_config.py`). Training steps use the GPU if there is one; games are played on the CPU.
 
 It **overwrites** `weights/confort.pt` and `stats/training_stats.csv` when it finishes.
 
@@ -125,10 +125,10 @@ Loading `model.pth` runs code stored in the file, so only do this with models fr
 
 | Path | Content |
 |---|---|
-| `trainer.py` | Training and evaluation logic, shared by local and Azure training |
-| `training.py`, `main.py` | Local training |
+| `main.py` | Starts local training |
 | `interactive.py` | Play in the terminal |
-| `game_state.py`, `memory.py` | Board rules and replay memory |
+| `game/` | Board rules and their test (`python -m game.game_state_test`) |
+| `training/` | Training and evaluation logic (also used by Azure), local training, replay memory, opponent mixes |
 | `player/` | Model and players |
 | `evaluation/` | Fixed test scenarios |
 | `azure/` | Pipeline, job scripts and container definition |

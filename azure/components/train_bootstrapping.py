@@ -5,7 +5,7 @@ import os
 import mlflow
 
 from registry import register_model
-from trainer import EPOCHS_PER_PHASE, GAMES_PER_EPOCH, Trainer, train_bootstrapping
+from training.trainer import EPOCHS_PER_PHASE, GAMES_PER_EPOCH, Trainer, train_bootstrapping
 
 
 def main():

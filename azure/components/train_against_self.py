@@ -7,7 +7,7 @@ import mlflow
 import torch
 
 from registry import register_model
-from trainer import MAX_DROP, PATIENCE, PROMOTE_AT, Trainer, train_against_self
+from training.trainer import MAX_DROP, PATIENCE, PROMOTE_AT, Trainer, train_against_self
 
 # Far beyond EPS_DECAY, so that a model without checkpoint does not start with random moves again
 TRAINED_STEPS = 1_000_000

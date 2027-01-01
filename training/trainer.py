@@ -10,13 +10,13 @@ import torch.nn as nn
 import torch.optim as optim
 
 from evaluation.column_player_prediction import eval_points
-from game_state import GameState
-from memory import ReplayMemory
+from game.game_state import GameState
+from training.memory import ReplayMemory
 from player.confort_player import ConfortPlayer
 from player.learning_confort_player import LearningConfortPlayer
 from player.model import DQNetwork
 from player.player_base import Decision, Player
-from training_config import training_configurations
+from training.training_config import training_configurations
 
 BATCH_SIZE = 2048
 TAU = 0.015
@@ -257,7 +257,7 @@ def train_against_self(trainer, save_model, register, max_epochs=20000, max_drop
 
     # The win rate of the reference against itself
     baseline = best = win_rate(trainer.model, reference, openings)
-    log({"baseline": baseline, "win_rate_eval": baseline, "promotions": 0}, 0)
+    log({"baseline": baseline, "win_rate_eval": baseline, "promotions": 0, "total_steps": trainer.player.steps_done}, 0)
     recent = deque(maxlen=patience)
     # Weights and tags of the best model since the reference changed, to be registered at the end
     saved = None
@@ -295,7 +295,7 @@ def train_against_self(trainer, save_model, register, max_epochs=20000, max_drop
                 save_model(trainer.model)
             stop = should_stop(rate, recent, baseline, max_drop)
         log({"games_won": 100 * won / games_per_epoch, "win_rate_eval": rate, "win_rate_saved": best,
-             "baseline": baseline, "promotions": promotions}, epoch)
+             "baseline": baseline, "promotions": promotions, "total_steps": trainer.player.steps_done}, epoch)
 
         if stop:
             print(f"Stopping in epoch {epoch}: win rate {rate} dropped from baseline {baseline}")

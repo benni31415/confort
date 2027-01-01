@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from game_state import GameState
+from game.game_state import GameState
 
 @dataclass
 class Decision:

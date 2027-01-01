@@ -3,8 +3,8 @@ import os
 import pandas as pd
 import torch
 
-from trainer import Trainer, play_game, train_bootstrapping
-from training_config import training_configurations
+from training.trainer import Trainer, play_game, train_bootstrapping
+from training.training_config import training_configurations
 
 
 def train():

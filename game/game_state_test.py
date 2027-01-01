@@ -1,5 +1,5 @@
 import numpy as np
-from game_state import GameState
+from game.game_state import GameState
 
 def test_winner_check():
     state = np.array([[1, -1, 0, 0, 0, 0], 

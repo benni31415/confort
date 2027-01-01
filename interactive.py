@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from game_state import GameState
+from game.game_state import GameState
 from player.confort_player import ConfortPlayer
 
 DEFAULT_WEIGHTS = Path(__file__).resolve().parent / "weights" / "confort.pt"

@@ -1,6 +1,6 @@
 from random import shuffle
 import numpy as np
-from game_state import GameState
+from game.game_state import GameState
 from player.player_base import Decision, Player
 
 

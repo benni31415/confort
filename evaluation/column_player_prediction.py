@@ -1,6 +1,6 @@
 import numpy as np
 
-from game_state import GameState
+from game.game_state import GameState
 
 class ColumnPlayerDataPoint():
 
